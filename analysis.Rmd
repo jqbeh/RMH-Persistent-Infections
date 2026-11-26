@@ -1,0 +1,250 @@
+---
+title: "rmh_analysis"
+author: "Jia Qi Beh"
+date: "2026-07-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# About
+
+This R markdown document contains the bioinformatic codes for the manuscript.
+
+
+# bohra
+version 3.7.1
+
+```{bash}
+# Activate conda env for bohra
+
+# Generate input.txt file
+bohra generate-input --reads <dir_with_raw_reads> --outname isolates.txt
+
+# Run bohra, mode=amr_typing
+nice bohra run amr_typing -i isolates.txt -j my_run -a shovill_spades --min_contig_length 500 --cpus 16 --no-check --replace-report
+```
+
+
+# long-read assembly
+nanoplot version 1.46.1
+filtlong version 0.3.1
+autocycler version 0.6.2
+medaka version 2.1.0
+polypolish version 0.6.1
+pypolca version 0.3.1
+
+```{bash}
+# Activate conda env
+
+# Run nanoplot
+NanoPlot --fastq sample.fastq.gz -t 16 --verbose -o sample
+
+# Run autocycler
+autocycler_full.sh sample.fastq.gz 20 4
+
+# Reorient assemblies with Dnaapler
+dnaapler all -i autocycler_out/consensus_assembly.gfa -o dnaapler -t 8
+autocycler gfa2fasta -i dnaapler/dnaapler_reoriented.gfa -o dnaapler_assembly.fasta
+
+# Medaka polishing - long reads, two rounds
+./medaka.sh sample.fastq.gz final_assembly.fasta 8 1
+
+# Polypolishing polishing - short reads, one round
+## Align the reads to your draft genome with BWA
+bwa index sample_consensus.fasta
+bwa mem -t 16 -a sample_consensus.fasta sample_R1.fastq.gz > sample_alignments_1.sam
+bwa mem -t 16 -a sample_consensus.fasta sample_R2.fastq.gz > sample_alignments_2.sam
+## Filter the alignments
+polypolish filter --in1 sample_alignments_1.sam --in2 sample_alignments_2.sam --out1 sample_filtered_1.sam --out2 sample_filtered_2.sam
+## Polish the long-read assembly
+polypolish polish sample_consensus.fasta sample_filtered_1.sam sample_filtered_2.sam > ./sample_polypolish.fasta
+
+# Pypolca polishing - short reads, one round
+pypolca run -a sample_polypolish.fasta -1 sample_R1.fastq.gz -2 sample_R2.fastq.gz -t 40 -o sample_pypolca -p sample_pypolca --careful
+```
+
+
+# ska
+version 1.0
+
+```{bash}
+# Activate conda env for ska
+
+# Create split kmer files for a set of paired fastq files
+for line in $(cat accessions.list); do nice ska fastq -o ${line} -k 9 -m 0.01 ill_reads/${line}_R1.fastq.gz ill_reads/${line}_R2.fastq.gz; done
+
+# Print a brief summary of the split kmer files using ska summary to check that they are consistent with the species being sequenced (optional)
+ska summary *.skf >> ska_summary.txt
+
+# Compare split kmers in sample 1 with those in samples 2 and 3 (optional)
+ska compare -q *.skf > ska_compare.txt
+
+# Merge skf files before running ska distance
+ska merge -o merged *.skf
+
+# Calculate pairwise distances based on 25 SNP cutoff and a minimum split kmer identity of 90%
+ska distance -s 25 -i 0.9 merged.skf
+```
+
+
+# prokka
+version 1.15.6
+
+```{bash}
+# Activate conda env for prokka
+
+# Run prokka
+for line in $(cat accessions.list); do prokka --outdir ${line} --prefix ${line} --cpus 16 assemblies/${line}.fa; done
+```
+
+
+# mobtyper
+version 3.1.8
+Database downloaded 2026-07-09
+
+```{bash}
+# Activate conda env for mobsuite
+
+# Run mobtyper
+mkdir all_output/
+for line in $(cat accessions.list); do mob_typer --infile assemblies/${line}.fa \
+  --out_file all_output/${line}.txt; done
+
+# Concatenate all output
+cat all_output/*.txt >> all_output.txt
+```
+
+
+# VF prediction
+abricate version 1.4.0
+
+```{bash}
+# Activate conda env for abricate
+
+# Run abricate for VFDB
+mkdir output
+for line in $(cat accessions.txt); do abricate --db vfdb \
+  assemblies/${line}.fa > output/${line}.txt ; done
+
+# Concatenate all output
+abricate --summary output/*.txt > final_output.txt
+```
+
+
+# snippy
+version 4.6.0
+
+```{bash}
+# Activate conda env for snippy
+
+# Make isolates.tab file: ID, r1, r2
+
+# Run snippy-multi
+snippy-multi isolates.tab --ref reference.gbk --mincov 30 --minfrac 0.9 --cpus 36 > runme.sh
+less runme.sh   # check the script
+sh ./runme.sh   # run script
+
+# Calculate snp dists
+snp-dists -j 8 clean.core.aln > snpdist_output.tsv
+```
+
+
+# iqtree
+iqtree version 3.1.3
+gubbins version 3.4.3
+fasttree v2.2.0
+
+```{bash}
+# Activate conda env for snippy/gubbins
+# Recombination removal
+snippy-clean_full_aln core.full.aln > clean.full.aln
+run_gubbins.py -p gubbins clean.full.aln
+snp-sites -c gubbins.filtered_polymorphic_sites.fasta > clean.core.aln
+
+# Get number of invariant/constant sites
+snp-sites -C core.full.aln  # exm: 857023,536243,510189,876445
+
+# Calculate snp dists
+conda activate bohra-muna
+snp-dists -j 8 clean.core.aln > snpdist_output_clean.tsv
+
+# Run iqtree
+iqtree -s core.aln --pathogen -fconst 870068,516743,529376,862868 -m MFP -B 1000 -nt 46
+iqtree -s clean.core.aln --pathogen -fconst 870068,516743,529376,862868 -m MFP -B 1000 -nt 46
+```
+
+
+# AllTheBacteria
+
+```{bash}
+# Query isolate accessions, e.g., Enterococcus faecalis ST400
+atb mlst --species "Enterococcus faecalis" --st 400 --hq-only | tail -n +2 | wc -l
+
+# Save accessions in sra.list
+
+# Download PE reads with sracha-rs (https://github.com/rnabioco/sracha-rs)
+mkdir sra_reads && cd sra_reads
+for line in $(cat sra.list); do sracha get ${line}; done
+```
+
+
+# Snippy - global tree
+
+```{bash}
+# Activate snippy conda env
+
+# Run snippy and snippy-core
+for line in $(cat isolates.list); do nice snippy --mincov 30 --minfrac 0.9 \
+  --cpus 16 --outdir ${line} --ref AUSMDU00094397.gbk \
+  --R1 ${line}_R1.fastq.gz --R2 ${line}_R2.fastq.gz \
+  done
+snippy-core --prefix core AUSMDU* ERR* SRR* --ref AUSMDU00094397.gbk
+```
+
+
+# Pairwise SNP analysis
+snippy version 4.6.0
+This uses the `generate_pairs.py` and `run-snippy-pair.sh` scripts.
+
+```{bash}
+# Activate conda env for snippy
+
+# Generate ID pairs
+python3 generate_pairs.py isolates.tab > pairs.tsv
+
+# Run pairwise comparison
+while read pair iso1 iso2
+do
+    run-snippy-pair.sh \
+        -f \
+        -T 16 \
+        -r ./references \
+        -i isolates.tab \
+        $pair $iso1 $iso2
+done < pairs.tsv
+
+# Extract variants from all isolate pairs (snps.txt)
+bash extract_variant_totals.sh
+```
+Final pairwise variants will be written to VariantTotals.tsv.
+
+How the `references` dir looks like
+```{bash}
+./references/
+├── AB001/
+│   └── AB001.gbk
+├── AB002/
+│   └── AB002.gbk
+└── ...
+```
+
+How the `isolates.tab` dir looks like
+```{bash}
+AB001    /path/to/AB001_R1.fastq.gz    /path/to/AB001_R2.fastq.gz
+AB002    /path/to/AB002_R1.fastq.gz    /path/to/AB002_R2.fastq.gz
+```
+
+
