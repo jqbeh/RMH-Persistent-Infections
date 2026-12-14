@@ -1,6 +1,6 @@
 This repository contains the codes for bioinformatic analyses and visualisation for the manuscript:
 
-JQ Beh et al. A genomics-based framework to study within-host evolution of drug-resistant bacteria in treatment-refractory infections. Under review.
+JQ Beh et al. Multifaceted bacterial within-host evolution analysis of treatment-refractory infections: a pilot study.
 
 Codes to run bioinformatic analyses in `analysis.Rmd`.
 
